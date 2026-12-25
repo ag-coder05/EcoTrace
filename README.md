@@ -132,7 +132,7 @@ EcoTrace/
 ### 1. Local Setup with `uv`
 ```bash
 # Clone the repository
-git clone [https://github.com/ag-coder05/EcoTrace.git](https://github.com/ag-coder05/EcoTrace.git)
+git clone https://github.com/ag-coder05/EcoTrace
 cd EcoTrace
 
 # Install dependencies (Python 3.12)
