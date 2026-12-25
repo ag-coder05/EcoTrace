@@ -1,0 +1,235 @@
+from ecotrace.parsing.llm_extractor import extract_prose_facts_with_llm
+import os
+from pathlib import Path
+from typing import Any, Literal, TypedDict
+from langgraph.graph import END, START, StateGraph
+
+from ecotrace.checks.engine import load_rule_pack, run_compliance_checks
+from ecotrace.parsing.pdf_parser import parse_proposal_pdf
+from ecotrace.retrieval.hybrid import HybridRuleRetriever
+from ecotrace.schemas.core import Evidence, Fact, Finding, FindingStatus, Rule
+
+
+class AuditState(TypedDict):
+    audit_id: str
+    industry: str
+    pdf_path: str
+    pack_path: str
+    evidences: list[Evidence]
+    facts: list[Fact]
+    page_texts: list[str]
+    rules: list[Rule]
+    retrieval_traces: dict[str, list[dict[str, Any]]]
+    findings: list[Finding]
+    critic_warnings: list[str]
+    critic_passed: bool
+    retries: int
+    executive_summary: str
+    stage: str
+    llm_rejected_quotes: list[str]
+
+def _extract_facts_node(state: AuditState) -> dict[str, Any]:
+    doc_id = f"doc-{state['audit_id']}"
+    evidences, facts, page_texts = parse_proposal_pdf(
+        state["pdf_path"],
+        document_id=doc_id,
+    )
+    prose_evs, prose_facts, rejected = extract_prose_facts_with_llm(
+        page_texts=page_texts,
+        document_id=doc_id,
+        existing_facts=facts,
+        industry=state["industry"],
+    )
+    return {
+        "evidences": evidences + prose_evs,
+        "facts": facts + prose_facts,
+        "page_texts": page_texts,
+        "llm_rejected_quotes": rejected,
+        "stage": "EXTRACTED",
+    }
+
+
+def _retrieve_rules_node(state: AuditState) -> dict[str, Any]:
+    rules = load_rule_pack(state["pack_path"])
+    retriever = HybridRuleRetriever(
+        rules,
+        collection_name=f"rules_{state['industry']}",
+    )
+
+    traces: dict[str, list[dict[str, Any]]] = {}
+    seen_queries: set[tuple[str, str, str]] = set()
+    for fact in state["facts"]:
+        q_key = (fact.equipment_id, fact.pollutant, fact.time_basis or "")
+        if q_key in seen_queries:
+            continue
+        seen_queries.add(q_key)
+
+        query = f"{state['industry']} {fact.equipment_id} {fact.pollutant} {fact.unit} {fact.time_basis or ''}"
+        hits = retriever.search(query, top_k=3)
+        traces[f"{fact.equipment_id} | {fact.pollutant}"] = [
+            {
+                "rule_id": h.rule.rule_id,
+                "rrf_score": h.rrf_score,
+                "bm25_rank": h.bm25_rank,
+                "dense_rank": h.dense_rank,
+                "embedding_backend": h.embedding_backend,
+            }
+            for h in hits
+        ]
+
+    return {
+        "rules": rules,
+        "retrieval_traces": traces,
+        "stage": "MATCHED",
+    }
+
+
+def _run_checks_node(state: AuditState) -> dict[str, Any]:
+    findings = run_compliance_checks(
+        audit_id=state["audit_id"],
+        facts=state["facts"],
+        rules=state["rules"],
+    )
+    return {
+        "findings": findings,
+        "stage": "CHECKED",
+    }
+
+
+def _build_deterministic_summary(audit_id: str, industry: str, findings: list[Finding]) -> str:
+    counts: dict[str, int] = {}
+    for f in findings:
+        counts[f.status.value] = counts.get(f.status.value, 0) + 1
+    parts = ", ".join(f"{k}: {v}" for k, v in sorted(counts.items()))
+    return (
+        f"Audit {audit_id} ({industry} pack) evaluated {len(findings)} compliance group(s) "
+        f"({parts or 'no findings'}). All PASS/EXCEEDANCE verdicts are backed by Decimal "
+        "arithmetic and source cell coordinates; CONFLICTS require reviewer resolution."
+    )
+
+
+def _generate_executive_summary(audit_id: str, industry: str, findings: list[Finding]) -> str:
+    fallback = _build_deterministic_summary(audit_id, industry, findings)
+    api_key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
+    if not api_key or os.getenv("ECOTRACE_ENABLE_LLM", "true").lower() != "true":
+        return fallback
+
+    try:
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
+        llm = ChatGoogleGenerativeAI(
+            model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+            temperature=0.0,
+        )
+        bullet_lines = "\n".join(
+            f"- [{f.status.value}] {f.finding_id}: {f.reason} (trace: {f.calculation_trace or 'N/A'})"
+            for f in findings
+        )
+        prompt = (
+            "You are an environmental compliance assistant summarizing verified screening results "
+            "for a Pollution Control Board officer. Write a crisp 3-sentence executive summary "
+            "strictly from the verified findings below. Do not invent numbers, rules, or pass verdicts.\n\n"
+            f"Audit ID: {audit_id} | Industry: {industry}\n{bullet_lines}"
+        )
+        response = llm.invoke(prompt)
+        text = str(response.content).strip()
+        return text or fallback
+    except Exception:
+        return fallback
+
+
+def _critic_verify_node(state: AuditState) -> dict[str, Any]:
+    """Verify every definitive finding has evidence links, rule IDs, traces, and no hidden conflict."""
+    evidence_ids = {e.evidence_id for e in state["evidences"]}
+    facts_by_id = {f.fact_id: f for f in state["facts"]}
+    warnings: list[str] = []
+
+    for finding in state["findings"]:
+        if not finding.fact_ids:
+            warnings.append(f"{finding.finding_id}: missing linked fact_ids.")
+        for fid in finding.fact_ids:
+            fact = facts_by_id.get(fid)
+            if not fact or fact.evidence_id not in evidence_ids:
+                warnings.append(f"{finding.finding_id}: fact {fid} has broken evidence link.")
+
+        if finding.status in {FindingStatus.PASS, FindingStatus.EXCEEDANCE}:
+            if not finding.rule_id or not finding.calculation_trace:
+                warnings.append(f"{finding.finding_id}: definitive verdict missing rule_id or calculation_trace.")
+
+        if finding.status == FindingStatus.PASS:
+            distinct_vals = {
+                facts_by_id[fid].numeric_value
+                for fid in finding.fact_ids
+                if fid in facts_by_id and facts_by_id[fid].numeric_value is not None
+            }
+            if len(distinct_vals) > 1:
+                warnings.append(f"{finding.finding_id}: false reassurance detected (conflicting values marked PASS).")
+
+    passed = len(warnings) == 0
+    retries = state["retries"] if passed else state["retries"] + 1
+    summary = _generate_executive_summary(state["audit_id"], state["industry"], state["findings"])
+
+    return {
+        "critic_warnings": warnings,
+        "critic_passed": passed,
+        "retries": retries,
+        "executive_summary": summary,
+        "stage": "REVIEW",
+    }
+
+
+def _route_after_critic(state: AuditState) -> Literal["run_checks", "__end__"]:
+    if not state["critic_passed"] and state["retries"] <= 1:
+        return "run_checks"
+    return END
+
+
+def build_audit_graph():
+    graph = StateGraph(AuditState)
+    graph.add_node("extract_facts", _extract_facts_node)
+    graph.add_node("retrieve_rules", _retrieve_rules_node)
+    graph.add_node("run_checks", _run_checks_node)
+    graph.add_node("critic_verify", _critic_verify_node)
+
+    graph.add_edge(START, "extract_facts")
+    graph.add_edge("extract_facts", "retrieve_rules")
+    graph.add_edge("retrieve_rules", "run_checks")
+    graph.add_edge("run_checks", "critic_verify")
+    graph.add_conditional_edges(
+        "critic_verify",
+        _route_after_critic,
+        {"run_checks": "run_checks", END: END},
+    )
+    return graph.compile()
+
+
+AUDIT_GRAPH = build_audit_graph()
+
+
+def run_audit_workflow(
+        
+    audit_id: str,
+    pdf_path: str | Path,
+    industry: str = "steel",
+    pack_path: str | Path | None = None,
+) -> AuditState:
+    resolved_pack = Path(pack_path) if pack_path else Path("packs") / industry / "rules.yaml"
+    initial_state: AuditState = {
+        "llm_rejected_quotes": [],
+        "audit_id": audit_id,
+        "industry": industry,
+        "pdf_path": str(pdf_path),
+        "pack_path": str(resolved_pack),
+        "evidences": [],
+        "facts": [],
+        "page_texts": [],
+        "rules": [],
+        "retrieval_traces": {},
+        "findings": [],
+        "critic_warnings": [],
+        "critic_passed": False,
+        "retries": 0,
+        "executive_summary": "",
+        "stage": "RECEIVED",
+    }
+    return AUDIT_GRAPH.invoke(initial_state)

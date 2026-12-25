@@ -27,6 +27,10 @@ def normalize_unit(unit: str) -> str:
         "ug/m3": "ug/m3",
         "mg/m3": "mg/m3",
         "mg/l": "mg/L",
+        "°c": "degC",
+        "degc": "degC",
+        "deg c": "degC",
+        "c": "degC",
     }
     return aliases.get(cleaned.lower(), cleaned)
 

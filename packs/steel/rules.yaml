@@ -1,5 +1,5 @@
 industry: steel
-pack_version: "1.0.0"
+pack_version: "1.1.0"
 rules:
   - rule_id: "CPCB-STEEL-EAF-PM"
     revision: "2024-v1"
@@ -27,6 +27,32 @@ rules:
     clause_text: "Particulate Matter (PM) emissions from Blast Furnace stove and cast house stacks shall not exceed 50 mg/Nm3."
     verified: true
 
+  - rule_id: "CPCB-STEEL-SINTER-PM"
+    revision: "2024-v1"
+    industry: "steel"
+    equipment_types: ["Sinter Plant", "Sintering Unit", "SP-1"]
+    pollutant: "PM"
+    unit: "mg/Nm3"
+    time_basis: "stack_emission"
+    operator: "<="
+    threshold: "50"
+    clause_citation: "CPCB Integrated Iron & Steel Standards — Sinter Plant Stack"
+    clause_text: "Particulate Matter (PM) emissions from Sinter Plant stacks shall not exceed 50 mg/Nm3."
+    verified: true
+
+  - rule_id: "CPCB-STEEL-BOF-PM"
+    revision: "2024-v1"
+    industry: "steel"
+    equipment_types: ["Basic Oxygen Furnace", "BOF", "BOF-1", "SMS Converter"]
+    pollutant: "PM"
+    unit: "mg/Nm3"
+    time_basis: "stack_emission"
+    operator: "<="
+    threshold: "50"
+    clause_citation: "CPCB Integrated Iron & Steel Standards — Basic Oxygen Furnace (BOF)"
+    clause_text: "Particulate Matter (PM) emissions from Basic Oxygen Furnace primary and secondary dedusting stacks shall not exceed 50 mg/Nm3."
+    verified: true
+
   - rule_id: "CPCB-NAAQS-PM10-24H"
     revision: "2019-v1"
     industry: "steel"
@@ -38,4 +64,69 @@ rules:
     threshold: "100"
     clause_citation: "CPCB NAAQS 2009/2019 — Industrial, Residential, Rural and Other Areas"
     clause_text: "24-hourly time-weighted average ambient PM10 concentration shall not exceed 100 ug/m3."
+    verified: true
+
+  - rule_id: "CPCB-NAAQS-PM25-24H"
+    revision: "2019-v1"
+    industry: "steel"
+    equipment_types: ["Ambient Air", "Plant Boundary", "Cumulative Airshed"]
+    pollutant: "PM2.5"
+    unit: "ug/m3"
+    time_basis: "24h_avg"
+    operator: "<="
+    threshold: "60"
+    clause_citation: "CPCB NAAQS 2009/2019 — Fine Particulate Matter (PM2.5)"
+    clause_text: "24-hourly time-weighted average ambient PM2.5 concentration shall not exceed 60 ug/m3."
+    verified: true
+
+  - rule_id: "CPCB-NAAQS-SO2-24H"
+    revision: "2019-v1"
+    industry: "steel"
+    equipment_types: ["Ambient Air", "Plant Boundary", "Cumulative Airshed"]
+    pollutant: "SO2"
+    unit: "ug/m3"
+    time_basis: "24h_avg"
+    operator: "<="
+    threshold: "80"
+    clause_citation: "CPCB NAAQS 2009/2019 — Sulphur Dioxide (SO2)"
+    clause_text: "24-hourly time-weighted average ambient SO2 concentration shall not exceed 80 ug/m3."
+    verified: true
+
+  - rule_id: "CPCB-NAAQS-NO2-24H"
+    revision: "2019-v1"
+    industry: "steel"
+    equipment_types: ["Ambient Air", "Plant Boundary", "Cumulative Airshed"]
+    pollutant: "NO2"
+    unit: "ug/m3"
+    time_basis: "24h_avg"
+    operator: "<="
+    threshold: "80"
+    clause_citation: "CPCB NAAQS 2009/2019 — Nitrogen Dioxide (NO2)"
+    clause_text: "24-hourly time-weighted average ambient NO2 concentration shall not exceed 80 ug/m3."
+    verified: true
+
+  - rule_id: "CPCB-STEEL-COKE-PHENOL"
+    revision: "2024-v1"
+    industry: "steel"
+    equipment_types: ["Coke Oven", "Coke Oven Effluent", "Coke Oven ETP"]
+    pollutant: "Phenol"
+    unit: "mg/L"
+    time_basis: "effluent_discharge"
+    operator: "<="
+    threshold: "1.0"
+    clause_citation: "CPCB Integrated Iron & Steel Standards — Coke Oven Effluent"
+    clause_text: "Phenols in treated effluent discharged from Coke Oven plants shall not exceed 1.0 mg/L."
+    verified: true
+
+  - rule_id: "CPCB-STEEL-ROLLING-TEMP"
+    revision: "2024-v1"
+    industry: "steel"
+    equipment_types: ["Rolling Mill", "Rolling Mill Discharge", "Cooling Discharge"]
+    pollutant: "Temperature"
+    unit: "degC"
+    time_basis: "effluent_discharge"
+    operator: "<="
+    threshold: "40"
+    clause_citation: "CPCB General & Steel Rolling Mill Discharge Standards — Thermal Limit"
+    clause_text: "Temperature of treated cooling effluent discharged from Rolling Mills shall not exceed 40 degC."
     verified: true
