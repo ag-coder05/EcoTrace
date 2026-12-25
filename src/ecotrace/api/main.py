@@ -102,6 +102,7 @@ def _serialize_full_audit(record: dict[str, Any]) -> dict[str, Any]:
         "llm_rejected_quotes": record.get("llm_rejected_quotes", []),
         "retrieval_traces": record["retrieval_traces"],
         "executive_summary": record["executive_summary"],
+        "telemetry": record.get("telemetry", {}),
         "items": _enrich_findings(record),
         "all_facts": [f.model_dump(mode="json") for f in record["facts"]],
         "all_evidences": [e.model_dump(mode="json") for e in record["evidences"]],
@@ -134,6 +135,7 @@ def _store_audit_result(
         "critic_warnings": state["critic_warnings"],
         "llm_rejected_quotes": state.get("llm_rejected_quotes", []),
         "executive_summary": state["executive_summary"],
+        "telemetry": state.get("telemetry", {}),
         "reviews": [],
     }
     AUDITS[audit_id] = record
@@ -373,6 +375,7 @@ def export_audit_report(audit_id: str) -> dict[str, Any]:
         "critic_passed": record["critic_passed"],
         "counts": _status_counts(record["findings"]),
         "executive_summary": record["executive_summary"],
+        "telemetry": record.get("telemetry", {}),
         "findings": _enrich_findings(record),
         "unresolved_items": unresolved,
         "review_history": record["reviews"],
