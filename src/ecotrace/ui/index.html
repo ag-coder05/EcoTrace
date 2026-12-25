@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EcoTrace AI — Environmental Compliance Screening</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased">
+  <!-- Top Header -->
+  <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-20">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300 font-bold">
+          ET
+        </div>
+        <div>
+          <h1 class="text-lg font-semibold tracking-tight text-white">EcoTrace AI</h1>
+          <p class="text-xs text-slate-400">LangGraph Multi-Agent • Hybrid RAG (BM25 + Qdrant) • Deterministic Decimal Checks</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-3">
+        <a href="/docs" target="_blank" class="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-700 text-slate-300 hover:bg-slate-800 transition">
+          OpenAPI Swagger ↗
+        </a>
+        <button id="exportBtn" disabled class="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-slate-800 text-slate-400 border border-slate-700 disabled:opacity-40 hover:bg-slate-700 hover:text-white transition">
+          Export JSON Audit
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <!-- Intake Bar -->
+    <section class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+      <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div class="flex flex-wrap items-end gap-4">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Industry Rule Pack</label>
+            <select id="industrySelect" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white">
+              <option value="steel">Steel (CPCB Iron & Steel + NAAQS)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Review Date</label>
+            <input id="reviewDate" type="date" value="2026-12-25" class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white" />
+          </div>
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Upload Proposal PDF (&lt; 4 MB)</label>
+            <input id="pdfInput" type="file" accept=".pdf" class="block text-xs text-slate-300 file:mr-3 file:py-2 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-medium file:bg-slate-800 file:text-slate-200 hover:file:bg-slate-700 cursor-pointer" />
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <button id="uploadBtn" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-medium text-white transition">
+            Screen Uploaded PDF
+          </button>
+          <button id="sampleBtn" class="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-semibold transition shadow-lg shadow-emerald-500/10">
+            Run Sample Steel PFR
+          </button>
+        </div>
+      </div>
+      <div id="statusBanner" class="hidden mt-4 text-xs px-3 py-2 rounded-lg border"></div>
+    </section>
+
+    <!-- Empty State -->
+    <section id="emptyState" class="bg-slate-900/50 border border-dashed border-slate-800 rounded-xl p-10 text-center space-y-3">
+      <p class="text-base font-medium text-slate-200">Ready to screen an industrial proposal</p>
+      <p class="text-sm text-slate-400 max-w-xl mx-auto">
+        Click <span class="text-emerald-400 font-medium">Run Sample Steel PFR</span> to generate a realistic 2-page steel proposal containing a cross-section conflict (42 vs. 65 mg/Nm³), an ambient air exceedance, and narrative effluent limits extracted by Gemini.
+      </p>
+    </section>
+
+    <!-- Audit Results Container -->
+    <div id="auditWorkspace" class="hidden space-y-6">
+      <!-- KPI Row + Executive Summary -->
+      <section class="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <p class="text-xs text-slate-400">Audit ID & Stage</p>
+          <p id="kpiAuditId" class="text-sm font-mono font-semibold text-white mt-1">—</p>
+          <span id="kpiStage" class="inline-block mt-1 text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300">—</span>
+        </div>
+        <div class="bg-slate-900 border border-amber-500/30 rounded-xl p-4">
+          <p class="text-xs text-amber-300">Conflicts (Human Review)</p>
+          <p id="kpiConflicts" class="text-2xl font-bold text-amber-400 mt-1">0</p>
+        </div>
+        <div class="bg-slate-900 border border-rose-500/30 rounded-xl p-4">
+          <p class="text-xs text-rose-300">Exceedances</p>
+          <p id="kpiExceedances" class="text-2xl font-bold text-rose-400 mt-1">0</p>
+        </div>
+        <div class="bg-slate-900 border border-emerald-500/30 rounded-xl p-4">
+          <p class="text-xs text-emerald-300">Within Verified Limit</p>
+          <p id="kpiPasses" class="text-2xl font-bold text-emerald-400 mt-1">0</p>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <p class="text-xs text-slate-400">Critic Agent Guardrail</p>
+          <p id="kpiCritic" class="text-sm font-semibold mt-1">—</p>
+          <p id="kpiHash" class="text-[11px] font-mono text-slate-500 mt-1">—</p>
+        </div>
+      </section>
+
+      <section class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <p class="text-xs font-semibold uppercase tracking-wider text-emerald-400 mb-1">Grounded Executive Summary</p>
+        <p id="execSummary" class="text-sm text-slate-200 leading-relaxed"></p>
+      </section>
+
+      <!-- Split-Screen Reviewer Panel -->
+      <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <!-- Left: Findings Table -->
+        <div class="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+          <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-white">Compliance Findings</h2>
+            <span class="text-xs text-slate-400">Select any row to inspect evidence &amp; math</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-950/60 text-slate-400 uppercase text-[11px]">
+                <tr>
+                  <th class="px-4 py-2.5">Status</th>
+                  <th class="px-4 py-2.5">Equipment / Pollutant</th>
+                  <th class="px-4 py-2.5">Measured</th>
+                  <th class="px-4 py-2.5">Limit</th>
+                  <th class="px-4 py-2.5">Delta</th>
+                </tr>
+              </thead>
+              <tbody id="findingsBody" class="divide-y divide-slate-800"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Right: Evidence & Reviewer Inspector -->
+        <div class="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-5" id="inspectorPane">
+          <p class="text-sm text-slate-400">Select a finding on the left to inspect its source coordinates, statutory clause, and reviewer controls.</p>
+        </div>
+      </section>
+
+      <!-- Hybrid RAG Retrieval Traces -->
+      <section class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-semibold text-white">Hybrid RAG Retrieval Traces (BM25 + Qdrant RRF)</h2>
+          <span class="text-xs text-slate-400">Top-3 ranked CPCB clauses per extracted source</span>
+        </div>
+        <div id="ragTraces" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs"></div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    let currentAudit = null;
+    let selectedFindingId = null;
+
+    const STATUS_STYLES = {
+      PASS: "bg-emerald-500/15 text-emerald-300 border-emerald-500/40",
+      EXCEEDANCE: "bg-rose-500/15 text-rose-300 border-rose-500/40",
+      CONFLICT: "bg-amber-500/15 text-amber-300 border-amber-500/40",
+      INCOMPATIBLE: "bg-purple-500/15 text-purple-300 border-purple-500/40",
+      REVIEW_RULE: "bg-sky-500/15 text-sky-300 border-sky-500/40",
+      REVIEW_VALUE: "bg-orange-500/15 text-orange-300 border-orange-500/40",
+      INSUFFICIENT_EVIDENCE: "bg-slate-700/40 text-slate-300 border-slate-600",
+    };
+
+    function showBanner(msg, type = "info") {
+      const el = document.getElementById("statusBanner");
+      el.className = "mt-4 text-xs px-3 py-2 rounded-lg border ";
+      if (type === "error") el.className += "bg-rose-950/60 border-rose-500/40 text-rose-200";
+      else if (type === "success") el.className += "bg-emerald-950/60 border-emerald-500/40 text-emerald-200";
+      else el.className += "bg-slate-950 border-slate-700 text-slate-300";
+      el.textContent = msg;
+      el.classList.remove("hidden");
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
+    }
+
+    function renderAudit(data) {
+      currentAudit = data;
+      document.getElementById("emptyState").classList.add("hidden");
+      document.getElementById("auditWorkspace").classList.remove("hidden");
+      document.getElementById("exportBtn").disabled = false;
+
+      document.getElementById("kpiAuditId").textContent = data.audit_id;
+      document.getElementById("kpiStage").textContent = `${data.stage} • ${data.filename}`;
+      document.getElementById("kpiConflicts").textContent = data.counts.CONFLICT || 0;
+      document.getElementById("kpiExceedances").textContent = data.counts.EXCEEDANCE || 0;
+      document.getElementById("kpiPasses").textContent = data.counts.PASS || 0;
+      document.getElementById("kpiHash").textContent = `SHA: ${data.file_hash}`;
+
+      const criticEl = document.getElementById("kpiCritic");
+      criticEl.textContent = data.critic_passed ? "PASSED (0 warnings)" : `${data.critic_warnings.length} warning(s)`;
+      criticEl.className = `text-sm font-semibold mt-1 ${data.critic_passed ? "text-emerald-400" : "text-amber-400"}`;
+
+      document.getElementById("execSummary").textContent = data.executive_summary || "Deterministic screening complete.";
+
+      // Render findings rows
+      const tbody = document.getElementById("findingsBody");
+      tbody.innerHTML = "";
+      data.items.forEach((item) => {
+        const f = item.finding;
+        const primaryFact = item.facts[0] || {};
+        const badgeStyle = STATUS_STYLES[f.status] || STATUS_STYLES.INSUFFICIENT_EVIDENCE;
+        const isSelected = f.finding_id === selectedFindingId;
+
+        const tr = document.createElement("tr");
+        tr.className = `cursor-pointer transition ${isSelected ? "bg-slate-800/80" : "hover:bg-slate-800/40"}`;
+        tr.onclick = () => {
+          selectedFindingId = f.finding_id;
+          renderAudit(currentAudit);
+        };
+
+        const measured = f.status === "CONFLICT"
+          ? item.facts.map((x) => x.raw_value).join(" vs ") + " " + (primaryFact.unit || "")
+          : (f.measured_value !== null ? `${f.measured_value} ${f.unit || ""}` : primaryFact.raw_value || "—");
+
+        const limit = f.threshold_value !== null ? `≤ ${f.threshold_value} ${f.unit || ""}` : "—";
+        const delta = f.exceedance_pct !== null
+          ? `${Number(f.exceedance_delta) > 0 ? "+" : ""}${f.exceedance_delta} (${Number(f.exceedance_pct) > 0 ? "+" : ""}${f.exceedance_pct}%)`
+          : "—";
+
+        tr.innerHTML = `
+          <td class="px-4 py-3">
+            <span class="px-2 py-0.5 rounded-full border text-[11px] font-semibold ${badgeStyle}">${escapeHtml(f.status)}</span>
+          </td>
+          <td class="px-4 py-3">
+            <div class="font-medium text-white">${escapeHtml(primaryFact.equipment_id || "—")} • ${escapeHtml(primaryFact.pollutant || "—")}</div>
+            <div class="text-[11px] text-slate-400">Scenario: ${escapeHtml(primaryFact.scenario || "normal_operation")} • v${f.version}</div>
+          </td>
+          <td class="px-4 py-3 font-mono text-slate-200">${escapeHtml(measured)}</td>
+          <td class="px-4 py-3 font-mono text-slate-400">${escapeHtml(limit)}</td>
+          <td class="px-4 py-3 font-mono ${Number(f.exceedance_delta) > 0 ? "text-rose-400" : "text-slate-400"}">${escapeHtml(delta)}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      // Default select first conflict or first finding
+      if (!selectedFindingId || !data.items.some((i) => i.finding.finding_id === selectedFindingId)) {
+        const conflict = data.items.find((i) => i.finding.status === "CONFLICT");
+        selectedFindingId = (conflict || data.items[0])?.finding.finding_id || null;
+      }
+      renderInspector();
+      renderRagTraces(data.retrieval_traces || {});
+    }
+
+    function renderInspector() {
+      const pane = document.getElementById("inspectorPane");
+      const item = currentAudit?.items.find((i) => i.finding.finding_id === selectedFindingId);
+      if (!item) {
+        pane.innerHTML = `<p class="text-sm text-slate-400">No finding selected.</p>`;
+        return;
+      }
+
+      const f = item.finding;
+      const badgeStyle = STATUS_STYLES[f.status] || STATUS_STYLES.INSUFFICIENT_EVIDENCE;
+
+      const evCards = item.facts.map((fact) => {
+        const ev = item.evidences.find((e) => e.evidence_id === fact.evidence_id) || {};
+        const coords = ev.table_cell ? `Cell (${ev.table_cell[0]}, ${ev.table_cell[1]})` : "Prose Quote";
+        const bbox = ev.bbox ? ` • bbox [${ev.bbox.join(", ")}]` : "";
+        return `
+          <div class="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-1.5 text-xs">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-mono text-emerald-400">${escapeHtml(fact.fact_id)} • Page ${escapeHtml(ev.printed_page || "?")}</span>
+              <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">${escapeHtml(ev.parser_version || "parser")}</span>
+            </div>
+            <div class="text-slate-200 font-medium">${escapeHtml(fact.equipment_id)} — ${escapeHtml(fact.pollutant)}: <span class="font-mono text-white">${escapeHtml(fact.raw_value)} ${escapeHtml(fact.unit)}</span></div>
+            <div class="text-[11px] text-slate-400">Scenario: <span class="text-slate-200">${escapeHtml(fact.scenario)}</span> • ${coords}${bbox}</div>
+            <blockquote class="text-[11px] text-slate-400 border-l-2 border-slate-700 pl-2 italic">"${escapeHtml(ev.extracted_text || "")}"</blockquote>
+          </div>
+        `;
+      }).join("");
+
+      const ruleBlock = item.rule ? `
+        <div class="bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs space-y-1">
+          <div class="flex items-center justify-between">
+            <span class="font-mono text-sky-400">${escapeHtml(item.rule.rule_id)} (${escapeHtml(item.rule.revision)})</span>
+            <span class="text-[10px] text-emerald-400">Verified Rule</span>
+          </div>
+          <div class="font-medium text-slate-200">${escapeHtml(item.rule.clause_citation)}</div>
+          <p class="text-slate-400">${escapeHtml(item.rule.clause_text)}</p>
+        </div>
+      ` : "";
+
+      const factOptions = item.facts.map((fact) =>
+        `<option value="${escapeHtml(fact.fact_id)}">${escapeHtml(fact.fact_id)} (${escapeHtml(fact.raw_value)} ${escapeHtml(fact.unit)} • ${escapeHtml(fact.scenario)})</option>`
+      ).join("");
+
+      pane.innerHTML = `
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="font-mono text-xs text-slate-400">${escapeHtml(f.finding_id)} • v${f.version}</span>
+            <span class="px-2.5 py-0.5 rounded-full border text-xs font-semibold ${badgeStyle}">${escapeHtml(f.status)}</span>
+          </div>
+          <p class="text-sm text-slate-200">${escapeHtml(f.reason)}</p>
+          ${f.calculation_trace ? `<div class="font-mono text-xs bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-emerald-300">${escapeHtml(f.calculation_trace)}</div>` : ""}
+        </div>
+
+        <div class="space-y-2">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Source Evidence & Coordinates</h3>
+          ${evCards}
+        </div>
+
+        ${ruleBlock ? `<div class="space-y-2"><h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Applicable Statutory Clause</h3>${ruleBlock}</div>` : ""}
+
+        <form id="reviewForm" class="border-t border-slate-800 pt-4 space-y-3">
+          <h3 class="text-xs font-semibold uppercase tracking-wider text-amber-300">Human-in-the-Loop Reviewer Override</h3>
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Fact to Correct</label>
+            <select id="revFactId" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">${factOptions}</select>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">New Scenario (e.g. startup)</label>
+              <input id="revScenario" type="text" placeholder="startup" value="${f.status === "CONFLICT" ? "startup" : ""}" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+            </div>
+            <div>
+              <label class="block text-[11px] text-slate-400 mb-1">Corrected Value (optional)</label>
+              <input id="revValue" type="text" placeholder="leave blank" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-[11px] text-slate-400 mb-1">Reviewer Justification</label>
+            <input id="revJustification" type="text" required value="${f.status === "CONFLICT" ? "Executive summary table reflects startup phase, not full load." : ""}" placeholder="Cite page/footnote justification..." class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+          </div>
+          <button type="submit" class="w-full py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold transition">
+            Apply Correction &amp; Rerun Affected Checks
+          </button>
+        </form>
+      `;
+
+      document.getElementById("reviewForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const payload = {
+          target_fact_id: document.getElementById("revFactId").value,
+          prior_version: f.version,
+          reviewer: "spcb_review_officer",
+          corrected_scenario: document.getElementById("revScenario").value.trim() || null,
+          corrected_value: document.getElementById("revValue").value.trim() || null,
+          justification: document.getElementById("revJustification").value.trim(),
+          fallback_industry: currentAudit.industry,
+          fallback_facts: currentAudit.all_facts,
+          fallback_evidences: currentAudit.all_evidences,
+        };
+        showBanner("Applying reviewer correction and rerunning deterministic checks...", "info");
+        try {
+          const res = await fetch(`/api/audits/${currentAudit.audit_id}/findings/${f.finding_id}/reviews`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const updated = await res.json();
+          if (!res.ok) throw new Error(updated.detail || "Review failed");
+          showBanner(`Correction recorded (stage: ${updated.stage}). Affected checks recalculated deterministically.`, "success");
+          renderAudit(updated);
+        } catch (err) {
+          showBanner(`Error: ${err.message}`, "error");
+        }
+      };
+    }
+
+    function renderRagTraces(traces) {
+      const container = document.getElementById("ragTraces");
+      const entries = Object.entries(traces);
+      if (!entries.length) {
+        container.innerHTML = `<p class="text-slate-400">No retrieval traces recorded.</p>`;
+        return;
+      }
+      container.innerHTML = entries.map(([key, hits]) => `
+        <div class="bg-slate-950 border border-slate-800 rounded-lg p-3 space-y-1.5">
+          <div class="font-medium text-slate-200">${escapeHtml(key)}</div>
+          ${hits.map((h, i) => `
+            <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+              <span>#${i + 1} <span class="text-emerald-300">${escapeHtml(h.rule_id)}</span></span>
+              <span>RRF ${h.rrf_score} (BM25 #${h.bm25_rank ?? "-"} | Dense #${h.dense_rank ?? "-"})</span>
+            </div>
+          `).join("")}
+          <div class="text-[10px] text-slate-500">Backend: ${escapeHtml(hits[0]?.embedding_backend || "hybrid")}</div>
+        </div>
+      `).join("");
+    }
+
+    document.getElementById("sampleBtn").onclick = async () => {
+      const industry = document.getElementById("industrySelect").value;
+      const reviewDate = document.getElementById("reviewDate").value;
+      showBanner("Running 4-node LangGraph workflow (pdfplumber + Gemini prose extraction + Hybrid RAG + Decimal checks)...", "info");
+      try {
+        const res = await fetch(`/api/audits/sample?industry=${encodeURIComponent(industry)}&review_date=${encodeURIComponent(reviewDate)}`, { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Sample audit failed");
+        selectedFindingId = null;
+        showBanner(`Audit ${data.audit_id} completed (${data.items.length} compliance groups screened).`, "success");
+        renderAudit(data);
+      } catch (err) {
+        showBanner(`Error: ${err.message}`, "error");
+      }
+    };
+
+    document.getElementById("uploadBtn").onclick = async () => {
+      const file = document.getElementById("pdfInput").files[0];
+      if (!file) {
+        showBanner("Please select a PDF file first (or click 'Run Sample Steel PFR').", "error");
+        return;
+      }
+      const form = new FormData();
+      form.append("file", file);
+      form.append("industry", document.getElementById("industrySelect").value);
+      form.append("review_date", document.getElementById("reviewDate").value);
+      showBanner(`Screening ${file.name}...`, "info");
+      try {
+        const res = await fetch("/api/audits", { method: "POST", body: form });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Upload audit failed");
+        selectedFindingId = null;
+        showBanner(`Audit ${data.audit_id} completed for ${file.name}.`, "success");
+        renderAudit(data);
+      } catch (err) {
+        showBanner(`Error: ${err.message}`, "error");
+      }
+    };
+
+    document.getElementById("exportBtn").onclick = () => {
+      if (!currentAudit) return;
+      const definitive = new Set(["PASS", "EXCEEDANCE"]);
+      const report = {
+        audit_id: currentAudit.audit_id,
+        filename: currentAudit.filename,
+        file_hash: currentAudit.file_hash,
+        industry: currentAudit.industry,
+        review_date: currentAudit.review_date,
+        stage: "EXPORTED",
+        counts: currentAudit.counts,
+        executive_summary: currentAudit.executive_summary,
+        findings: currentAudit.items,
+        unresolved_items: currentAudit.items.filter((i) => !definitive.has(i.finding.status)).map((i) => i.finding),
+        review_history: currentAudit.review_history || [],
+      };
+      const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${currentAudit.audit_id}_ecotrace_report.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+  </script>
+</body>
+</html>

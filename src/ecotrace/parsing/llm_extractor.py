@@ -150,7 +150,6 @@ def extract_prose_facts_with_llm(
 
         llm_client = ChatGoogleGenerativeAI(
             model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
-            temperature=0.0,
         )
 
     numbered_pages = "\n\n".join(

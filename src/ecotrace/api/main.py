@@ -1,23 +1,25 @@
 from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
-from typing import Any
+from typing import Any, Optional
 import uuid
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from fastapi.responses import HTMLResponse
 
 from ecotrace.agent.workflow import run_audit_workflow
-from ecotrace.checks.engine import apply_review_correction, run_compliance_checks
+from ecotrace.checks.engine import apply_review_correction, load_rule_pack, run_compliance_checks
 from ecotrace.parsing.pdf_parser import compute_file_hash
 from ecotrace.parsing.sample_pdf import build_sample_steel_pdf
 from ecotrace.schemas.core import Evidence, Fact, Finding, FindingStatus, ReviewCorrection, Rule
 
 load_dotenv()
 
-MAX_UPLOAD_BYTES = 4 * 1024 * 1024  # 4 MB limit for serverless compatibility
-PACKS_ROOT = Path("packs")
+MAX_UPLOAD_BYTES = 4 * 1024 * 1024  # 4 MB limit for Vercel Functions
+REPO_ROOT = Path(__file__).resolve().parents[3]
+PACKS_ROOT = REPO_ROOT / "packs"
+UI_HTML_PATH = Path(__file__).resolve().parents[1] / "ui" / "index.html"
 
 app = FastAPI(
     title="EcoTrace AI Compliance API",
@@ -33,12 +35,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# In-memory audit store for v1 pilot (swappable to PostgreSQL in v2)
+# In-memory audit store for warm sessions; UI also supports stateless serverless fallback
 AUDITS: dict[str, dict[str, Any]] = {}
 
 
 class ReviewRequest(ReviewCorrection):
     target_fact_id: str
+    # Optional serverless cold-start fallback fields sent by the web UI
+    fallback_industry: Optional[str] = None
+    fallback_facts: Optional[list[Fact]] = None
+    fallback_evidences: Optional[list[Evidence]] = None
 
 
 def _status_counts(findings: list[Finding]) -> dict[str, int]:
@@ -55,7 +61,11 @@ def _enrich_findings(record: dict[str, Any]) -> list[dict[str, Any]]:
 
     enriched = []
     for finding in record["findings"]:
-        linked_facts = [facts_by_id[fid].model_dump(mode="json") for fid in finding.fact_ids if fid in facts_by_id]
+        linked_facts = [
+            facts_by_id[fid].model_dump(mode="json")
+            for fid in finding.fact_ids
+            if fid in facts_by_id
+        ]
         linked_evs = [
             ev_by_id[facts_by_id[fid].evidence_id].model_dump(mode="json")
             for fid in finding.fact_ids
@@ -75,6 +85,28 @@ def _enrich_findings(record: dict[str, Any]) -> list[dict[str, Any]]:
             }
         )
     return enriched
+
+
+def _serialize_full_audit(record: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "audit_id": record["audit_id"],
+        "filename": record["filename"],
+        "file_hash": record["file_hash"],
+        "industry": record["industry"],
+        "review_date": record["review_date"],
+        "created_at": record["created_at"],
+        "stage": record["stage"],
+        "counts": _status_counts(record["findings"]),
+        "critic_passed": record["critic_passed"],
+        "critic_warnings": record["critic_warnings"],
+        "llm_rejected_quotes": record.get("llm_rejected_quotes", []),
+        "retrieval_traces": record["retrieval_traces"],
+        "executive_summary": record["executive_summary"],
+        "items": _enrich_findings(record),
+        "all_facts": [f.model_dump(mode="json") for f in record["facts"]],
+        "all_evidences": [e.model_dump(mode="json") for e in record["evidences"]],
+        "review_history": record["reviews"],
+    }
 
 
 def _store_audit_result(
@@ -100,11 +132,17 @@ def _store_audit_result(
         "retrieval_traces": state["retrieval_traces"],
         "critic_passed": state["critic_passed"],
         "critic_warnings": state["critic_warnings"],
+        "llm_rejected_quotes": state.get("llm_rejected_quotes", []),
         "executive_summary": state["executive_summary"],
         "reviews": [],
     }
     AUDITS[audit_id] = record
     return record
+
+
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+def serve_dashboard() -> HTMLResponse:
+    return HTMLResponse(content=UI_HTML_PATH.read_text(encoding="utf-8"))
 
 
 @app.get("/api/health")
@@ -155,12 +193,7 @@ async def create_audit(
         review_date=review_date,
         state=state,
     )
-    return {
-        "audit_id": record["audit_id"],
-        "stage": record["stage"],
-        "counts": _status_counts(record["findings"]),
-        "executive_summary": record["executive_summary"],
-    }
+    return _serialize_full_audit(record)
 
 
 @app.post("/api/audits/sample", status_code=201)
@@ -195,13 +228,7 @@ def create_sample_audit(industry: str = "steel", review_date: str = "2026-12-25"
         review_date=review_date,
         state=state,
     )
-    return {
-        "audit_id": record["audit_id"],
-        "filename": record["filename"],
-        "stage": record["stage"],
-        "counts": _status_counts(record["findings"]),
-        "executive_summary": record["executive_summary"],
-    }
+    return _serialize_full_audit(record)
 
 
 @app.get("/api/audits/{audit_id}")
@@ -243,6 +270,37 @@ def get_audit_findings(audit_id: str) -> dict[str, Any]:
 def review_finding(audit_id: str, finding_id: str, req: ReviewRequest) -> dict[str, Any]:
     """Apply a human reviewer correction with optimistic concurrency and rerun affected checks."""
     record = AUDITS.get(audit_id)
+
+    # Serverless cold-start recovery if UI provides the audit snapshot
+    if not record and req.fallback_facts and req.fallback_industry:
+        pack_path = PACKS_ROOT / req.fallback_industry / "rules.yaml"
+        if pack_path.exists():
+            rules = load_rule_pack(pack_path)
+            findings = [
+                f.model_copy(update={"version": req.prior_version})
+                for f in run_compliance_checks(audit_id, req.fallback_facts, rules)
+            ]
+            record = {
+                "audit_id": audit_id,
+                "filename": "recovered_session.pdf",
+                "file_hash": "recovered",
+                "industry": req.fallback_industry,
+                "review_date": "2026-12-25",
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "stage": "REVIEW",
+                "evidences": req.fallback_evidences or [],
+                "facts": req.fallback_facts,
+                "rules": rules,
+                "findings": findings,
+                "retrieval_traces": {},
+                "critic_passed": True,
+                "critic_warnings": [],
+                "llm_rejected_quotes": [],
+                "executive_summary": "",
+                "reviews": [],
+            }
+            AUDITS[audit_id] = record
+
     if not record:
         raise HTTPException(status_code=404, detail=f"Audit {audit_id} not found.")
 
@@ -277,16 +335,15 @@ def review_finding(audit_id: str, finding_id: str, req: ReviewRequest) -> dict[s
             "finding_id": finding_id,
             "target_fact_id": req.target_fact_id,
             "new_version": next_version,
-            **req.model_dump(mode="json"),
+            "reviewer": req.reviewer,
+            "corrected_scenario": req.corrected_scenario,
+            "corrected_value": str(req.corrected_value) if req.corrected_value is not None else None,
+            "justification": req.justification,
+            "timestamp": req.timestamp.isoformat(),
         }
     )
 
-    return {
-        "audit_id": audit_id,
-        "stage": record["stage"],
-        "counts": _status_counts(record["findings"]),
-        "items": _enrich_findings(record),
-    }
+    return _serialize_full_audit(record)
 
 
 @app.get("/api/audits/{audit_id}/report")

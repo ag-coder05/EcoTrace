@@ -1,13 +1,15 @@
-from ecotrace.parsing.llm_extractor import extract_prose_facts_with_llm
 import os
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from ecotrace.checks.engine import load_rule_pack, run_compliance_checks
+from ecotrace.parsing.llm_extractor import extract_prose_facts_with_llm
 from ecotrace.parsing.pdf_parser import parse_proposal_pdf
 from ecotrace.retrieval.hybrid import HybridRuleRetriever
 from ecotrace.schemas.core import Evidence, Fact, Finding, FindingStatus, Rule
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 class AuditState(TypedDict):
@@ -18,6 +20,7 @@ class AuditState(TypedDict):
     evidences: list[Evidence]
     facts: list[Fact]
     page_texts: list[str]
+    llm_rejected_quotes: list[str]
     rules: list[Rule]
     retrieval_traces: dict[str, list[dict[str, Any]]]
     findings: list[Finding]
@@ -26,7 +29,7 @@ class AuditState(TypedDict):
     retries: int
     executive_summary: str
     stage: str
-    llm_rejected_quotes: list[str]
+
 
 def _extract_facts_node(state: AuditState) -> dict[str, Any]:
     doc_id = f"doc-{state['audit_id']}"
@@ -108,6 +111,19 @@ def _build_deterministic_summary(audit_id: str, industry: str, findings: list[Fi
     )
 
 
+def _extract_llm_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = [
+            block.get("text", "")
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        ]
+        return " ".join(p.strip() for p in parts if p.strip())
+    return str(content).strip()
+
+
 def _generate_executive_summary(audit_id: str, industry: str, findings: list[Finding]) -> str:
     fallback = _build_deterministic_summary(audit_id, industry, findings)
     api_key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
@@ -119,7 +135,6 @@ def _generate_executive_summary(audit_id: str, industry: str, findings: list[Fin
 
         llm = ChatGoogleGenerativeAI(
             model=os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
-            temperature=0.0,
         )
         bullet_lines = "\n".join(
             f"- [{f.status.value}] {f.finding_id}: {f.reason} (trace: {f.calculation_trace or 'N/A'})"
@@ -132,7 +147,7 @@ def _generate_executive_summary(audit_id: str, industry: str, findings: list[Fin
             f"Audit ID: {audit_id} | Industry: {industry}\n{bullet_lines}"
         )
         response = llm.invoke(prompt)
-        text = str(response.content).strip()
+        text = _extract_llm_text(response.content)
         return text or fallback
     except Exception:
         return fallback
@@ -207,15 +222,13 @@ AUDIT_GRAPH = build_audit_graph()
 
 
 def run_audit_workflow(
-        
     audit_id: str,
     pdf_path: str | Path,
     industry: str = "steel",
     pack_path: str | Path | None = None,
 ) -> AuditState:
-    resolved_pack = Path(pack_path) if pack_path else Path("packs") / industry / "rules.yaml"
+    resolved_pack = Path(pack_path) if pack_path else REPO_ROOT / "packs" / industry / "rules.yaml"
     initial_state: AuditState = {
-        "llm_rejected_quotes": [],
         "audit_id": audit_id,
         "industry": industry,
         "pdf_path": str(pdf_path),
@@ -223,6 +236,7 @@ def run_audit_workflow(
         "evidences": [],
         "facts": [],
         "page_texts": [],
+        "llm_rejected_quotes": [],
         "rules": [],
         "retrieval_traces": {},
         "findings": [],
