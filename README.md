@@ -1,5 +1,7 @@
 # EcoTrace AI — Multi-Industry Environmental Compliance Screening Agent
 
+**Live Demo:** https://eco-trace-lac.vercel.app  |  **Swagger API Docs:** https://eco-trace-lac.vercel.app/docs
+
 EcoTrace AI is a stateful multi-agent workflow for screening industrial project proposals (PFR / Draft EIA PDFs) against statutory Indian **CPCB** and **NAAQS** environmental limits.
 
 > **Core Design Rule:** The LLM proposes structured facts from ambiguous prose and verifies quotes; **reviewed YAML rule packs and deterministic Python (`Decimal`) code** control every compliance calculation and conflict verdict.
